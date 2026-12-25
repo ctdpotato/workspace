@@ -361,7 +361,7 @@ textarea.input-field{resize:vertical;min-height:80px}
     </div>
     <div style="text-align:right">
       <div style="font-size:11px;color:var(--text3)" id="syncAllInfo">从未同步</div>
-      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.28</div>
+      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.29</div>
       <button id="syncAllBtn" onclick="syncAllToAgent()" style="font-size:11px;padding:4px 10px;border-radius:14px;border:1px solid var(--blue);background:var(--blue-light);color:var(--blue);cursor:pointer;white-space:nowrap;transition:all .2s;margin-top:2px">🔄 全量同步</button>
     </div>
   </div>
@@ -631,6 +631,7 @@ if(!localStorage.getItem('orders')){
   LS.set('orders',ORDERS_FALLBACK);
   migrateOrders(LS.get('orders',[]));
   LS.set('orders',LS.get('orders',[]));
+  try{_filterDeadOrders();}catch(e){}
 }
 // 远程同步：每次打开页面时尝试从远程拉取最新商单数据
 (async function syncOrdersFromRemote(){
@@ -665,16 +666,17 @@ if(!localStorage.getItem('orders')){
       // 本机有还没推上去的改动：同一条以本地为准（不覆盖用户改的状态），
       // 但云端新增的商单要补进来，否则这台设备会一直缺新单
       if(localStorage.getItem('ordersLocalChanged')==='1'){
-        const lmap={};local.forEach(o=>{lmap[dmKey(o)]=o});
-        const _dead=_orderDead();
+        const lmap={};const _dead=_orderDead();
+        const kept=local.filter(o=>{const k=dmKey(o);if(_dead[k])return false;lmap[k]=o;return true});
         const extra=data.filter(o=>!lmap[dmKey(o)]&&!_dead[dmKey(o)]);
-        if(extra.length){
-          LS.set('orders',local.concat(extra));
+        if(extra.length||kept.length!==local.length){
+          LS.set('orders',kept.concat(extra));
           if($('orderList'))renderOrderList();
         }
         return;
       }
       LS.set('orders',merged);
+      try{_filterDeadOrders();}catch(e){}
       // 如果商单页面正在显示，刷新列表
       if($('orderList'))renderOrderList();
     }
@@ -3229,7 +3231,7 @@ function esc(s){const d=document.createElement('div');d.textContent=s;return d.i
 
 <script>
 // ===== 页面版本自检：服务器版本比本机新就自动重载，避免看到旧缓存页面 =====
-const PAGE_VER='12.28';
+const PAGE_VER='12.29';
 (function(){
   try{var _v=document.getElementById('pageVer');if(_v)_v.textContent='v'+PAGE_VER;}catch(e){}
   setTimeout(function(){
@@ -3248,7 +3250,7 @@ const PAGE_VER='12.28';
 
 <script>
 if ('serviceWorker' in navigator) {
-  const SW_VERSION = 'workstation-v5';
+  const SW_VERSION = 'workstation-v6';
   navigator.serviceWorker.register('./sw.js').then(reg => {
     const sw = reg.installing || reg.waiting || reg.active;
     if (sw) {
