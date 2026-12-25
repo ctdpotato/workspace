@@ -361,7 +361,7 @@ textarea.input-field{resize:vertical;min-height:80px}
     </div>
     <div style="text-align:right">
       <div style="font-size:11px;color:var(--text3)" id="syncAllInfo">从未同步</div>
-      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.26</div>
+      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.27</div>
       <button id="syncAllBtn" onclick="syncAllToAgent()" style="font-size:11px;padding:4px 10px;border-radius:14px;border:1px solid var(--blue);background:var(--blue-light);color:var(--blue);cursor:pointer;white-space:nowrap;transition:all .2s;margin-top:2px">🔄 全量同步</button>
     </div>
   </div>
@@ -1129,7 +1129,12 @@ async function pushAllToGitHub(){
   
   // 3.5 内容完全没变就不提交，避免每次打开页面都产生一条空提交
   if(remoteData&&_sigStr(modules)===_sigStr(remoteData)){
-    try{localStorage.removeItem('ordersLocalChanged');localStorage.removeItem('mustDoLocalChanged');}catch(e){}
+    try{
+      // 内容一致不用提交，但合并结果要写回本地（否则界面还显示旧列表）
+      if(Array.isArray(modules.orders))LS.set('orders',modules.orders);
+      if(Array.isArray(modules.ordersDeleted))LS.set('ordersDeleted',modules.ordersDeleted);
+      localStorage.removeItem('ordersLocalChanged');localStorage.removeItem('mustDoLocalChanged');
+    }catch(e){}
     return {skipped:true};
   }
   // 4. 推送到 GitHub
@@ -3166,7 +3171,7 @@ function esc(s){const d=document.createElement('div');d.textContent=s;return d.i
 
 <script>
 // ===== 页面版本自检：服务器版本比本机新就自动重载，避免看到旧缓存页面 =====
-const PAGE_VER='12.26';
+const PAGE_VER='12.27';
 (function(){
   try{var _v=document.getElementById('pageVer');if(_v)_v.textContent='v'+PAGE_VER;}catch(e){}
   setTimeout(function(){
