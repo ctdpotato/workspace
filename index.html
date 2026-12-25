@@ -760,6 +760,20 @@ function unmarkOrderDeleted(o){
   const i=d.indexOf(k);
   if(i>-1){d.splice(i,1);LS.set('ordersDeleted',d);}
 }
+// 一次性自愈：历史误记的商单墓碑（云端只含已完成商单那段时间留下的）——
+// 本机商单列表里明明还有这条，却带着墓碑，导致合并时被当成"已删除"整批过滤掉。
+function _cleanStaleOrderTombstones(){
+  try{
+    if(localStorage.getItem('tombClean1225')==='1')return;
+    const orders=LS.get('orders',[])||[];
+    if(!orders.length)return;
+    const ok={};orders.forEach(o=>{ok[dmKey(o)]=1});
+    const d=LS.get('ordersDeleted',[])||[];
+    const nd=d.filter(k=>!ok[k]);
+    if(nd.length!==d.length){LS.set('ordersDeleted',nd);localStorage.setItem('ordersLocalChanged','1');}
+    localStorage.setItem('tombClean1225','1');
+  }catch(e){}
+}
 function mergeOrdersKeepLocal(local,remote){
   const dead=_orderDead();
   const rmap={};(remote||[]).forEach(o=>{rmap[dmKey(o)]=o});
@@ -895,7 +909,7 @@ function _unionTopics(localTp,remoteTp){
     const seen={},arr=[];
     ((localTp[k]||[]).concat(remoteTp[k]||[])).forEach(function(it){
       if(!it)return;
-      const t=String(it.title||'').trim();
+      const t=String(it.title||'').trim()+'|'+String(it.time||'');
       if(del[k+'|'+t])return;
       if(seen[t])return;seen[t]=1;arr.push(it);
     });
@@ -908,7 +922,7 @@ function _topicsLocal(){const o={deleted:LS.get('topicsDeleted',[]),ts:+(localSt
 function _applyInspMerge(m){LS.set('inspiration_images',m.images||[]);LS.set('inspiration_texts',m.texts||[]);LS.set('inspiration_videos',m.videos||[]);LS.set('inspDeleted',m.deleted||[]);localStorage.setItem('inspTs',String(m.ts||Date.now()))}
 function _applyTopicsMerge(m){for(const k in m){if(k.indexOf('topics_')===0)LS.set(k,m[k]||[])}LS.set('topicsDeleted',m.deleted||[]);localStorage.setItem('topicsTs',String(m.ts||Date.now()))}
 function _addInspDel(id){if(id===undefined||id===null)return;const d=LS.get('inspDeleted',[]);if(d.indexOf(id)<0){d.push(id);LS.set('inspDeleted',d)}}
-function _addTopicsDel(account,title){const k='topics_'+account+'|'+String(title||'').trim();const d=LS.get('topicsDeleted',[]);if(d.indexOf(k)<0){d.push(k);LS.set('topicsDeleted',d)}}
+function _addTopicsDel(account,title,time){const k='topics_'+account+'|'+String(title||'').trim()+'|'+String(time||'');const d=LS.get('topicsDeleted',[]);if(d.indexOf(k)<0){d.push(k);LS.set('topicsDeleted',d)}}
 function _sigStr(v){
   if(v===null||typeof v!=='object')return JSON.stringify(v);
   if(Array.isArray(v))return '['+v.map(_sigStr).join(',')+']';
@@ -1599,6 +1613,7 @@ renderTasks();
   try{
     const ok=await restoreFromGitHub();
     if(ok){
+      _cleanStaleOrderTombstones();
       try{await pushAllToGitHub();}catch(e){}
       renderTasks();
       if($('orderList'))renderOrderList();
@@ -3115,7 +3130,7 @@ function cycleTopicStatus(index){
 function delTopic(index){
   const topics=LS.get('topics_'+currentTopicAccount,[]);
   const _rmTp=topics.splice(index,1)[0];
-  if(_rmTp)_addTopicsDel(currentTopicAccount,_rmTp.title);
+  if(_rmTp)_addTopicsDel(currentTopicAccount,_rmTp.title,_rmTp.time);
   LS.set('topics_'+currentTopicAccount,topics);markTopicsChanged();
   renderTopics();
 }
