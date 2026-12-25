@@ -361,6 +361,7 @@ textarea.input-field{resize:vertical;min-height:80px}
     </div>
     <div style="text-align:right">
       <div style="font-size:11px;color:var(--text3)" id="syncAllInfo">从未同步</div>
+      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.25</div>
       <button id="syncAllBtn" onclick="syncAllToAgent()" style="font-size:11px;padding:4px 10px;border-radius:14px;border:1px solid var(--blue);background:var(--blue-light);color:var(--blue);cursor:pointer;white-space:nowrap;transition:all .2s;margin-top:2px">🔄 全量同步</button>
     </div>
   </div>
@@ -3147,6 +3148,25 @@ document.addEventListener('DOMContentLoaded',function(){
 
 // ======================== HELPERS ========================
 function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
+</script>
+
+<script>
+// ===== 页面版本自检：服务器版本比本机新就自动重载，避免看到旧缓存页面 =====
+const PAGE_VER='12.25';
+(function(){
+  try{var _v=document.getElementById('pageVer');if(_v)_v.textContent='v'+PAGE_VER;}catch(e){}
+  setTimeout(function(){
+    try{
+      fetch('./index.html?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){
+        var m=t.match(/PAGE_VER\s*=\s*'([^']+)'/);
+        if(m&&m[1]!==PAGE_VER&&sessionStorage.getItem('verReload')!==m[1]){
+          sessionStorage.setItem('verReload',m[1]);
+          location.replace(location.pathname+'?v='+encodeURIComponent(m[1]));
+        }
+      }).catch(function(){});
+    }catch(e){}
+  },1200);
+})();
 </script>
 
 <script>
