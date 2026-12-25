@@ -361,7 +361,7 @@ textarea.input-field{resize:vertical;min-height:80px}
     </div>
     <div style="text-align:right">
       <div style="font-size:11px;color:var(--text3)" id="syncAllInfo">从未同步</div>
-      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.25</div>
+      <div style="font-size:10px;color:#c8c8c8;letter-spacing:.5px" id="pageVer">v12.26</div>
       <button id="syncAllBtn" onclick="syncAllToAgent()" style="font-size:11px;padding:4px 10px;border-radius:14px;border:1px solid var(--blue);background:var(--blue-light);color:var(--blue);cursor:pointer;white-space:nowrap;transition:all .2s;margin-top:2px">🔄 全量同步</button>
     </div>
   </div>
@@ -775,6 +775,16 @@ function _cleanStaleOrderTombstones(){
     localStorage.setItem('tombClean1225','1');
   }catch(e){}
 }
+// 按墓碑把本机商单列表里"已删除"的清掉（墓碑是用户真实删除记录，合并时要生效）
+function _filterDeadOrders(){
+  try{
+    const arr=LS.get('orders',[])||[];
+    const dead=_orderDead();
+    const kept=arr.filter(o=>!dead[dmKey(o)]);
+    if(kept.length!==arr.length)LS.set('orders',kept);
+    return kept;
+  }catch(e){return LS.get('orders',[])||[]}
+}
 function mergeOrdersKeepLocal(local,remote){
   const dead=_orderDead();
   const rmap={};(remote||[]).forEach(o=>{rmap[dmKey(o)]=o});
@@ -1075,7 +1085,8 @@ async function pushAllToGitHub(){
         // 本机改过且还没推上去 → 以本地为准；否则远程优先合并，
         // 避免本地数据较旧的设备把云端较新的商单状态整份覆盖回去
         if(localStorage.getItem('ordersLocalChanged')==='1'){
-          modules.orders=localModules.orders;
+          const _deadPush=_orderDead();
+          modules.orders=(localModules.orders||[]).filter(o=>!_deadPush[dmKey(o)]);
         }else{
           modules.orders=mergeOrdersKeepLocal(localModules.orders||[],remoteData.orders||[]);
         }
@@ -1157,6 +1168,7 @@ function syncAllToAgent(){
       if(!data)return;
       if(data.orders&&data.orders.length>0){migrateOrders(data.orders);LS.set('orders',mergeOrdersKeepLocal(LS.get('orders',[]),data.orders))}
       if(data.ordersDeleted&&data.ordersDeleted.length){const _d=LS.get('ordersDeleted',[]);data.ordersDeleted.forEach(function(k){if(!_d.includes(k))_d.push(k)});LS.set('ordersDeleted',_d);}
+      _filterDeadOrders();
       if(data.memos!==undefined)LS.set('memos',data.memos||[]);
       if(data.reviews!==undefined)LS.set('reviews',data.reviews||[]);
       if(data.dataMaint)LS.set('dataMaint',mergeDM(data.dataMaint,LS.get('dataMaint',{})));
@@ -1239,6 +1251,7 @@ function forceRefreshAll(){
       if(!data)return;
       if(data.orders&&data.orders.length>0){migrateOrders(data.orders);LS.set('orders',mergeOrdersKeepLocal(LS.get('orders',[]),data.orders))}
       if(data.ordersDeleted&&data.ordersDeleted.length){const _d=LS.get('ordersDeleted',[]);data.ordersDeleted.forEach(function(k){if(!_d.includes(k))_d.push(k)});LS.set('ordersDeleted',_d);}
+      _filterDeadOrders();
       if(data.memos!==undefined)LS.set('memos',data.memos||[]);
       if(data.reviews!==undefined)LS.set('reviews',data.reviews||[]);
       if(data.dataMaint)LS.set('dataMaint',mergeDM(data.dataMaint,LS.get('dataMaint',{})));
@@ -1289,6 +1302,8 @@ async function restoreFromGitHub(){
       const localOrders=LS.get('orders',[]);
       if(!localOrders.length||localOrders.length<data.orders.length){LS.set('orders',mergeOrdersKeepLocal(localOrders,data.orders))}
     }
+    if(data.ordersDeleted&&data.ordersDeleted.length){const _d2=LS.get('ordersDeleted',[]);data.ordersDeleted.forEach(function(k){if(!_d2.includes(k))_d2.push(k)});LS.set('ordersDeleted',_d2);}
+    _filterDeadOrders();
     if(data.memos&&data.memos.length>0&&!LS.get('memos',[]).length){LS.set('memos',data.memos)}
     if(data.reviews&&data.reviews.length>0&&!LS.get('reviews',[]).length){LS.set('reviews',data.reviews)}
     if(data.dataMaint&&Object.keys(data.dataMaint).length&&!Object.keys(LS.get('dataMaint',{})).length){LS.set('dataMaint',data.dataMaint)}
@@ -1614,7 +1629,6 @@ renderTasks();
   try{
     const ok=await restoreFromGitHub();
     if(ok){
-      _cleanStaleOrderTombstones();
       try{await pushAllToGitHub();}catch(e){}
       renderTasks();
       if($('orderList'))renderOrderList();
@@ -3152,7 +3166,7 @@ function esc(s){const d=document.createElement('div');d.textContent=s;return d.i
 
 <script>
 // ===== 页面版本自检：服务器版本比本机新就自动重载，避免看到旧缓存页面 =====
-const PAGE_VER='12.25';
+const PAGE_VER='12.26';
 (function(){
   try{var _v=document.getElementById('pageVer');if(_v)_v.textContent='v'+PAGE_VER;}catch(e){}
   setTimeout(function(){
