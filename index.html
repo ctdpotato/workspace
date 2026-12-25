@@ -863,6 +863,59 @@ function scheduleAutoPush(){
 function markInspChanged(){localStorage.setItem('inspTs',String(Date.now()));scheduleAutoPush();}
 function markTopicsChanged(){localStorage.setItem('topicsTs',String(Date.now()));scheduleAutoPush();}
 
+// ===== 灵感库/选题库：并集合并 + 删除墓碑（两边内容都保留，删除也能同步） =====
+function _unionInsp(localIns,remoteIns){
+  localIns=localIns||{};remoteIns=remoteIns||{};
+  const del={};
+  (localIns.deleted||[]).forEach(function(id){del[String(id)]=1});
+  (remoteIns.deleted||[]).forEach(function(id){del[String(id)]=1});
+  const out={images:[],texts:[],videos:[],deleted:Object.keys(del),ts:Math.max(+(localIns.ts||0),+(remoteIns.ts||0))};
+  ['images','texts','videos'].forEach(function(k){
+    const seen={},arr=[];
+    ((localIns[k]||[]).concat(remoteIns[k]||[])).forEach(function(it){
+      if(!it)return;
+      if(it.id!==undefined&&del[String(it.id)])return;
+      const key=(it.id!==undefined)?('i'+it.id):('h'+String(it.src||it.content||it.link||it.title||'').slice(0,120));
+      if(seen[key])return;seen[key]=1;arr.push(it);
+    });
+    out[k]=arr;
+  });
+  return out;
+}
+function _unionTopics(localTp,remoteTp){
+  localTp=localTp||{};remoteTp=remoteTp||{};
+  const del={};
+  (localTp.deleted||[]).forEach(function(k){del[k]=1});
+  (remoteTp.deleted||[]).forEach(function(k){del[k]=1});
+  const out={deleted:Object.keys(del),ts:Math.max(+(localTp.ts||0),+(remoteTp.ts||0))};
+  const keys={};
+  for(const k in localTp){if(k.indexOf('topics_')===0)keys[k]=1}
+  for(const k in remoteTp){if(k.indexOf('topics_')===0)keys[k]=1}
+  for(const k in keys){
+    const seen={},arr=[];
+    ((localTp[k]||[]).concat(remoteTp[k]||[])).forEach(function(it){
+      if(!it)return;
+      const t=String(it.title||'').trim();
+      if(del[k+'|'+t])return;
+      if(seen[t])return;seen[t]=1;arr.push(it);
+    });
+    out[k]=arr;
+  }
+  return out;
+}
+function _inspLocal(){return {images:LS.get('inspiration_images',[]),texts:LS.get('inspiration_texts',[]),videos:LS.get('inspiration_videos',[]),deleted:LS.get('inspDeleted',[]),ts:+(localStorage.getItem('inspTs')||0)}}
+function _topicsLocal(){const o={deleted:LS.get('topicsDeleted',[]),ts:+(localStorage.getItem('topicsTs')||0)};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf('topics_')===0)o[k]=LS.get(k,[])}return o}
+function _applyInspMerge(m){LS.set('inspiration_images',m.images||[]);LS.set('inspiration_texts',m.texts||[]);LS.set('inspiration_videos',m.videos||[]);LS.set('inspDeleted',m.deleted||[]);localStorage.setItem('inspTs',String(m.ts||Date.now()))}
+function _applyTopicsMerge(m){for(const k in m){if(k.indexOf('topics_')===0)LS.set(k,m[k]||[])}LS.set('topicsDeleted',m.deleted||[]);localStorage.setItem('topicsTs',String(m.ts||Date.now()))}
+function _addInspDel(id){if(id===undefined||id===null)return;const d=LS.get('inspDeleted',[]);if(d.indexOf(id)<0){d.push(id);LS.set('inspDeleted',d)}}
+function _addTopicsDel(account,title){const k='topics_'+account+'|'+String(title||'').trim();const d=LS.get('topicsDeleted',[]);if(d.indexOf(k)<0){d.push(k);LS.set('topicsDeleted',d)}}
+function _sigStr(v){
+  if(v===null||typeof v!=='object')return JSON.stringify(v);
+  if(Array.isArray(v))return '['+v.map(_sigStr).join(',')+']';
+  const ks=Object.keys(v).sort();
+  return '{'+ks.map(function(k){return JSON.stringify(k)+':'+_sigStr(v[k])}).join(',')+'}';
+}
+
 // === 全量同步到 GitHub ===
 async function pushAllToGitHub(){
   const cfg=_ghCfg();
@@ -879,6 +932,7 @@ async function pushAllToGitHub(){
       images:LS.get('inspiration_images',[]),
       texts:LS.get('inspiration_texts',[]),
       videos:LS.get('inspiration_videos',[]),
+      deleted:LS.get('inspDeleted',[]),
       ts:+(localStorage.getItem('inspTs')||0)
     },
     reviews:LS.get('reviews',[]),
@@ -906,6 +960,7 @@ async function pushAllToGitHub(){
   localModules.plans=plans;
   localModules.taskMods=taskMods;
   topics['ts']=+(localStorage.getItem('topicsTs')||0);
+  topics['deleted']=LS.get('topicsDeleted',[]);
   localModules.topics=topics;
   localModules.mustDos=mustDos;
   localModules.customTasks=customTasks;
@@ -1010,15 +1065,12 @@ async function pushAllToGitHub(){
           modules.orders=mergeOrdersKeepLocal(localModules.orders||[],remoteData.orders||[]);
         }
       }else if(key==='inspiration'){
-        // 灵感库时间戳仲裁：谁最后改谁赢，本机新加的灵感不会被云端旧数据冲掉
-        const _its=+(remoteData.inspiration.ts||0),_lts=+(localStorage.getItem('inspTs')||0);
-        if(_lts>_its){modules.inspiration=localModules.inspiration;}
-        else{modules.inspiration=remoteData.inspiration;localStorage.setItem('inspTs',String(_its));}
+        // 灵感库并集合并：本机新加的不丢，云端有的也保留，删除走 inspDeleted 墓碑
+        const _mi=_unionInsp(localModules.inspiration,remoteData.inspiration);
+        modules.inspiration=_mi;_applyInspMerge(_mi);
       }else if(key==='topics'){
-        // 选题库时间戳仲裁
-        const _tts=+(remoteData.topics.ts||0),_tlts=+(localStorage.getItem('topicsTs')||0);
-        if(_tlts>_tts){modules.topics=localModules.topics;}
-        else{modules.topics=remoteData.topics;localStorage.setItem('topicsTs',String(_tts));}
+        const _mt=_unionTopics(localModules.topics,remoteData.topics);
+        modules.topics=_mt;_applyTopicsMerge(_mt);
       }else if(isLocalEmpty(key)){
         modules[key]=remoteData[key];
       }else{
@@ -1049,6 +1101,11 @@ async function pushAllToGitHub(){
     Object.assign(modules,localModules);
   }
   
+  // 3.5 内容完全没变就不提交，避免每次打开页面都产生一条空提交
+  if(remoteData&&_sigStr(modules)===_sigStr(remoteData)){
+    try{localStorage.removeItem('ordersLocalChanged');localStorage.removeItem('mustDoLocalChanged');}catch(e){}
+    return {skipped:true};
+  }
   // 4. 推送到 GitHub
   const content=JSON.stringify(modules,null,2);
   const encoded=btoa(unescape(encodeURIComponent(content)));
@@ -1089,27 +1146,10 @@ function syncAllToAgent(){
       if(data.reviews!==undefined)LS.set('reviews',data.reviews||[]);
       if(data.dataMaint)LS.set('dataMaint',mergeDM(data.dataMaint,LS.get('dataMaint',{})));
       if(data.weeklyExercise)LS.set('weeklyExercise',data.weeklyExercise);
-      if(data.inspiration){
-        const _its=+(data.inspiration.ts||0),_lts=+(localStorage.getItem('inspTs')||0);
-        const _inspEmpty=!(LS.get('inspiration_images',[]).length||LS.get('inspiration_texts',[]).length||LS.get('inspiration_videos',[]).length);
-        if(_its>_lts||(_its===_lts&&_inspEmpty)){
-          if(data.inspiration.images)LS.set('inspiration_images',data.inspiration.images);
-          if(data.inspiration.texts)LS.set('inspiration_texts',data.inspiration.texts);
-          if(data.inspiration.videos)LS.set('inspiration_videos',data.inspiration.videos);
-          localStorage.setItem('inspTs',String(_its));
-        }
-      }
+      if(data.inspiration){_applyInspMerge(_unionInsp(_inspLocal(),data.inspiration));}
       if(data.plans)for(const k in data.plans)LS.set(k,data.plans[k]);
       if(data.taskMods)for(const k in data.taskMods)LS.set(k,data.taskMods[k]);
-      if(data.topics){
-        const _tts=+(data.topics.ts||0),_tlts=+(localStorage.getItem('topicsTs')||0);
-        let _tkEmpty=true;
-        for(const k in data.topics){if(k!=='ts'&&LS.get(k,null)){_tkEmpty=false;break}}
-        if(_tts>_tlts||(_tts===_tlts&&_tkEmpty)){
-          for(const k in data.topics){if(k!=='ts')LS.set(k,data.topics[k]);}
-          localStorage.setItem('topicsTs',String(_tts));
-        }
-      }
+      if(data.topics){_applyTopicsMerge(_unionTopics(_topicsLocal(),data.topics));}
       // 必完成事件：只有云端时间戳更新才写回本地（云端旧数据永远压不过本机的删除/编辑）
       if(data.mustDos&&data.mustDos.mustDo!==undefined&&(+(data.mustDos.ts||0))>(+(localStorage.getItem('mustDoTs')||0))){
         LS.set('mustDo',data.mustDos.mustDo||[]);
@@ -1188,27 +1228,10 @@ function forceRefreshAll(){
       if(data.reviews!==undefined)LS.set('reviews',data.reviews||[]);
       if(data.dataMaint)LS.set('dataMaint',mergeDM(data.dataMaint,LS.get('dataMaint',{})));
       if(data.weeklyExercise)LS.set('weeklyExercise',data.weeklyExercise);
-      if(data.inspiration){
-        const _its=+(data.inspiration.ts||0),_lts=+(localStorage.getItem('inspTs')||0);
-        const _inspEmpty=!(LS.get('inspiration_images',[]).length||LS.get('inspiration_texts',[]).length||LS.get('inspiration_videos',[]).length);
-        if(_its>_lts||(_its===_lts&&_inspEmpty)){
-          if(data.inspiration.images)LS.set('inspiration_images',data.inspiration.images);
-          if(data.inspiration.texts)LS.set('inspiration_texts',data.inspiration.texts);
-          if(data.inspiration.videos)LS.set('inspiration_videos',data.inspiration.videos);
-          localStorage.setItem('inspTs',String(_its));
-        }
-      }
+      if(data.inspiration){_applyInspMerge(_unionInsp(_inspLocal(),data.inspiration));}
       if(data.plans)for(const k in data.plans)LS.set(k,data.plans[k]);
       if(data.taskMods)for(const k in data.taskMods)LS.set(k,data.taskMods[k]);
-      if(data.topics){
-        const _tts=+(data.topics.ts||0),_tlts=+(localStorage.getItem('topicsTs')||0);
-        let _tkEmpty=true;
-        for(const k in data.topics){if(k!=='ts'&&LS.get(k,null)){_tkEmpty=false;break}}
-        if(_tts>_tlts||(_tts===_tlts&&_tkEmpty)){
-          for(const k in data.topics){if(k!=='ts')LS.set(k,data.topics[k]);}
-          localStorage.setItem('topicsTs',String(_tts));
-        }
-      }
+      if(data.topics){_applyTopicsMerge(_unionTopics(_topicsLocal(),data.topics));}
       // 必完成事件：只有云端时间戳更新才覆盖本地（否则删掉/编辑的会被云端旧数据冲掉）
       if(data.mustDos&&data.mustDos.mustDo!==undefined&&(+(data.mustDos.ts||0))>(+(localStorage.getItem('mustDoTs')||0))){
         LS.set('mustDo',data.mustDos.mustDo||[]);
@@ -1258,15 +1281,10 @@ async function restoreFromGitHub(){
       const local=LS.get('weeklyExercise',null);
       if(!local||(!local.weeks||Object.keys(local.weeks).length===0)){LS.set('weeklyExercise',data.weeklyExercise)}
     }
-    if(data.inspiration){
-      if(data.inspiration.images&&data.inspiration.images.length>0&&!LS.get('inspiration_images',[]).length){LS.set('inspiration_images',data.inspiration.images)}
-      if(data.inspiration.texts&&data.inspiration.texts.length>0&&!LS.get('inspiration_texts',[]).length){LS.set('inspiration_texts',data.inspiration.texts)}
-      if(data.inspiration.videos&&data.inspiration.videos.length>0&&!LS.get('inspiration_videos',[]).length){LS.set('inspiration_videos',data.inspiration.videos)}
-      if(+(data.inspiration.ts||0))localStorage.setItem('inspTs',String(data.inspiration.ts||0));
-    }
+    if(data.inspiration){_applyInspMerge(_unionInsp(_inspLocal(),data.inspiration));}
     if(data.plans){for(const k in data.plans){if(data.plans[k]&&!LS.get(k,null))LS.set(k,data.plans[k])}}
     if(data.taskMods){for(const k in data.taskMods){if(data.taskMods[k]&&!LS.get(k,null))LS.set(k,data.taskMods[k])}}
-    if(data.topics){for(const k in data.topics){if(k==='ts')continue;if(data.topics[k]&&!LS.get(k,null))LS.set(k,data.topics[k])}if(+(data.topics.ts||0))localStorage.setItem('topicsTs',String(data.topics.ts||0));}
+    if(data.topics){_applyTopicsMerge(_unionTopics(_topicsLocal(),data.topics));}
     if(data.mustDos&&data.mustDos.mustDo&&!LS.get('mustDo',null)){LS.set('mustDo',data.mustDos.mustDo);localStorage.setItem('mustDoTs',String(data.mustDos.ts||0));}
     if(data.customTasks){for(const k in data.customTasks){if(data.customTasks[k]&&!LS.get(k,null))LS.set(k,data.customTasks[k])}}
 
@@ -1581,6 +1599,7 @@ renderTasks();
   try{
     const ok=await restoreFromGitHub();
     if(ok){
+      try{await pushAllToGitHub();}catch(e){}
       renderTasks();
       if($('orderList'))renderOrderList();
       if($('topicsList'))renderTopics();
@@ -1774,7 +1793,7 @@ function renderIdeaImagePanel(){
     const del=e.target.closest('[data-del-img]');
     if(del){
       const idx=parseInt(del.dataset.delImg);
-      const images=LS.get('inspiration_images',[]);images.splice(idx,1);LS.set('inspiration_images',images);markInspChanged();
+      const images=LS.get('inspiration_images',[]);const _rmImg=images.splice(idx,1)[0];if(_rmImg&&_rmImg.id!==undefined)_addInspDel(_rmImg.id);LS.set('inspiration_images',images);markInspChanged();
       renderIdeaImagePanel();
       return;
     }
@@ -1823,7 +1842,7 @@ function renderIdeaTextPanel(){
   panel.onclick=function(e){
     const del=e.target.closest('[data-del-text]');if(!del)return;
     const idx=parseInt(del.dataset.delText);
-    const texts=LS.get('inspiration_texts',[]);texts.splice(idx,1);LS.set('inspiration_texts',texts);markInspChanged();
+    const texts=LS.get('inspiration_texts',[]);const _rmTxt=texts.splice(idx,1)[0];if(_rmTxt&&_rmTxt.id!==undefined)_addInspDel(_rmTxt.id);LS.set('inspiration_texts',texts);markInspChanged();
     renderIdeaTextPanel();
   };
 }
@@ -1862,7 +1881,7 @@ function renderIdeaVideoPanel(){
   panel.onclick=function(e){
     const del=e.target.closest('[data-del-video]');if(!del)return;
     const idx=parseInt(del.dataset.delVideo);
-    const videos=LS.get('inspiration_videos',[]);videos.splice(idx,1);LS.set('inspiration_videos',videos);markInspChanged();
+    const videos=LS.get('inspiration_videos',[]);const _rmVid=videos.splice(idx,1)[0];if(_rmVid&&_rmVid.id!==undefined)_addInspDel(_rmVid.id);LS.set('inspiration_videos',videos);markInspChanged();
     renderIdeaVideoPanel();
   };
 }
@@ -3095,7 +3114,8 @@ function cycleTopicStatus(index){
 
 function delTopic(index){
   const topics=LS.get('topics_'+currentTopicAccount,[]);
-  topics.splice(index,1);
+  const _rmTp=topics.splice(index,1)[0];
+  if(_rmTp)_addTopicsDel(currentTopicAccount,_rmTp.title);
   LS.set('topics_'+currentTopicAccount,topics);markTopicsChanged();
   renderTopics();
 }
