@@ -720,7 +720,9 @@ async function _cloudData(){
 }
 async function pushOrdersToGitHub(){
   const cfg=_ghCfg();
-  const orders=LS.get('orders',[]);
+  // 已删除（有墓碑）的商单绝不再推回云端
+  let orders=LS.get('orders',[]);
+  try{const _deadO=_orderDead();orders=orders.filter(o=>!_deadO[dmKey(o)]);}catch(e){}
   const content=JSON.stringify(orders,null,2);
   const encoded=btoa(unescape(encodeURIComponent(content)));
   const url=`https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
