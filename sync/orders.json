@@ -8,7 +8,8 @@
     "type": "自己单",
     "rebate": 25,
     "note": "",
-    "status": 0
+    "status": 0,
+    "_v4": true
   },
   {
     "name": "韩束红蛮腰",
@@ -19,7 +20,8 @@
     "type": "公司单",
     "rebate": 28,
     "note": "",
-    "status": 0
+    "status": 0,
+    "_v4": true
   },
   {
     "name": "江中猴头姑",
@@ -30,7 +32,8 @@
     "type": "自己单",
     "rebate": 38,
     "note": "",
-    "status": 1
+    "status": 1,
+    "_v4": true
   },
   {
     "name": "珀莱雅红宝石",
@@ -41,7 +44,8 @@
     "type": "公司单",
     "rebate": 27,
     "note": "",
-    "status": 1
+    "status": 1,
+    "_v4": true
   },
   {
     "name": "资生堂琉璃面霜",
@@ -52,7 +56,8 @@
     "type": "公司单",
     "rebate": null,
     "note": "",
-    "status": 6
+    "status": 6,
+    "_v4": true
   },
   {
     "name": "takemi",
@@ -63,6 +68,7 @@
     "type": "自己单",
     "rebate": 30,
     "note": "",
-    "status": 6
+    "status": 6,
+    "_v4": true
   }
 ]
