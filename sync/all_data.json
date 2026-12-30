@@ -1,16 +1,16 @@
 {
   "orders": [
     {
-      "name": "sensai新春礼盒",
-      "account": "土豆",
+      "name": "海蓝之谜",
+      "account": "宝珠",
       "brand": "",
-      "date": "2026-12-25",
-      "price": "2200",
-      "type": "自己单",
-      "rebate": 25,
+      "date": "2027-01-05",
+      "price": "1467",
+      "type": "公司单",
+      "rebate": 30,
       "note": "",
       "status": 0,
-      "_v4": true
+      "ts": 1798616833226
     },
     {
       "name": "赫莲娜",
@@ -45,20 +45,9 @@
       "type": "自己单",
       "rebate": 38,
       "note": "",
-      "status": 1,
-      "_v4": true
-    },
-    {
-      "name": "珀莱雅红宝石",
-      "account": "土豆",
-      "brand": "",
-      "date": "2026-12-28",
-      "price": "1500",
-      "type": "公司单",
-      "rebate": 27,
-      "note": "",
-      "status": 1,
-      "_v4": true
+      "status": 2,
+      "_v4": true,
+      "ts": 1798650591216
     },
     {
       "name": "资生堂琉璃面霜",
@@ -83,6 +72,32 @@
       "note": "",
       "status": 6,
       "_v4": true
+    },
+    {
+      "name": "sensai新春礼盒",
+      "account": "土豆",
+      "brand": "",
+      "date": "2026-12-25",
+      "price": "2200",
+      "type": "自己单",
+      "rebate": 25,
+      "note": "",
+      "status": 6,
+      "_v4": true,
+      "ts": 1798616858247
+    },
+    {
+      "name": "珀莱雅红宝石",
+      "account": "土豆",
+      "brand": "",
+      "date": "2026-12-28",
+      "price": "1500",
+      "type": "公司单",
+      "rebate": 27,
+      "note": "",
+      "status": 6,
+      "_v4": true,
+      "ts": 1798616845623
     }
   ],
   "memos": [],
@@ -556,6 +571,9 @@
       "done": []
     },
     "plan_2026-12-30": {
+      "done": []
+    },
+    "plan_2026-12-31": {
       "done": []
     }
   },
@@ -2166,6 +2184,32 @@
         "amount": 20,
         "date": "2026-12-23",
         "ts": 1798012435460
+      }
+    },
+    "sensai新春礼盒|土豆": {
+      "fries": {
+        "done": false,
+        "amount": 0,
+        "date": "",
+        "ts": 0
+      },
+      "spill": {
+        "done": false,
+        "amount": 0,
+        "date": "",
+        "ts": 0
+      },
+      "like": {
+        "done": false,
+        "amount": 0,
+        "date": "",
+        "ts": 0
+      },
+      "comment": {
+        "done": true,
+        "amount": 17.5,
+        "date": "2026-12-30",
+        "ts": 1798622172815
       }
     }
   },
