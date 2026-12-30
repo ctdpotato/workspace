@@ -474,8 +474,8 @@ textarea.input-field{resize:vertical;min-height:80px}
 <script>
 // ======================== UTILS ========================
 const $=id=>document.getElementById(id);
-const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}},set:(k,v)=>localStorage.setItem(k,JSON.stringify(v))};
-const today=()=>new Date().toISOString().slice(0,10);
+const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){console.error('LS写入失败',k,e);if(!window._lsWarn){window._lsWarn=1;try{alert('本机存储空间满了（多半是灵感图片太多），这次保存没成功。删掉几张旧图再存一次。')}catch(_){}}}}};
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const dayNames=['日','一','二','三','四','五','六'];
 
 // ======================== TOP NAV ========================
@@ -787,7 +787,12 @@ function mergeOrdersKeepLocal(local,remote){
   const out=[],seen={};
   (local||[]).forEach(o=>{
     const k=dmKey(o);if(dead[k])return;seen[k]=1;
-    out.push(rmap[k]?Object.assign({},o,rmap[k]):o);
+    const r=rmap[k];
+    if(!r){out.push(o);return}
+    const lt=+o.ts||0,rt=+r.ts||0;
+    // 有 ts 的按新的来；两边都没有 ts 时以本机为准（本机才是刚改过的那台）
+    if(rt>lt)out.push(Object.assign({},o,r));
+    else out.push(Object.assign({},r,o));
   });
   (remote||[]).forEach(o=>{const k=dmKey(o);if(dead[k]||seen[k])return;out.push(o)});
   return out;
@@ -1002,6 +1007,8 @@ function _writeBackMerged(modules){
     if(Array.isArray(modules.memos))LS.set('memos',modules.memos);
     if(Array.isArray(modules.reviews))LS.set('reviews',modules.reviews);
     if(modules.weeklyExercise)LS.set('weeklyExercise',modules.weeklyExercise);
+    if(modules.dataMaint)LS.set('dataMaint',modules.dataMaint);
+    if(modules.mustDos&&Array.isArray(modules.mustDos.mustDo)){LS.set('mustDo',modules.mustDos.mustDo);localStorage.setItem('mustDoTs',String(modules.mustDos.ts||0));}
     if(modules.plans)for(const k in modules.plans){if(modules.plans[k]!==null&&modules.plans[k]!==undefined)LS.set(k,modules.plans[k])}
     if(modules.taskMods)for(const k in modules.taskMods){if(modules.taskMods[k]!==null&&modules.taskMods[k]!==undefined)LS.set(k,modules.taskMods[k])}
     if(modules.customTasks)for(const k in modules.customTasks){if(modules.customTasks[k]!==null&&modules.customTasks[k]!==undefined)LS.set(k,modules.customTasks[k])}
@@ -1017,10 +1024,23 @@ function _applySimpleMerge(data){
   if(data.plans){for(const k in data.plans){const cur=LS.get(k,null);const a={},b={};a[k]=cur;b[k]=data.plans[k];const mg=_mergePlans(a,b);if(mg[k]!==undefined&&mg[k]!==null)LS.set(k,mg[k]);}}
   if(data.taskMods){for(const k in data.taskMods){const cur=LS.get(k,null);const a={},b={};a[k]=cur;b[k]=data.taskMods[k];const mg=_mergeTaskMods(a,b);if(mg[k])LS.set(k,mg[k]);}}
   if(data.customTasks){const cur={};for(const k in data.customTasks){cur[k]=LS.get(k,null)}const mg=_mergeCustomTasks(cur,data.customTasks);for(const k in mg){if(mg[k]!==undefined&&mg[k]!==null)LS.set(k,mg[k]);}}
+  // 必完成事件：谁的时间戳新听谁的（本机删过/改过 → 本机 ts 更新，云端旧数据压不回来）
+  if(data.mustDos&&Array.isArray(data.mustDos.mustDo)){
+    const _rt=+(data.mustDos.ts||0),_lt=+(localStorage.getItem('mustDoTs')||0);
+    if(_rt>_lt){LS.set('mustDo',data.mustDos.mustDo);localStorage.setItem('mustDoTs',String(_rt));}
+  }
 }
 
 // === 全量同步到 GitHub ===
+let _pushRunning=null;
 async function pushAllToGitHub(){
+  // 同一时间只允许一个全量推送在跑，后来的排队等前一个结束
+  if(_pushRunning){try{await _pushRunning}catch(e){}}
+  const _p=_doPushAllGitHub();
+  _pushRunning=_p;
+  try{return await _p}finally{if(_pushRunning===_p)_pushRunning=null}
+}
+async function _doPushAllGitHub(_try){_try=_try||0;
   const cfg=_ghCfg();
   const tok=cfg.tok;
   const h={'Authorization':`token ${tok}`,'Accept':'application/vnd.github.v3+json'};
@@ -1100,6 +1120,12 @@ async function pushAllToGitHub(){
   }
   const modules={};
   if(remoteData){
+    // 墓碑先取并集（本机+云端）：后面每个列表都用并集墓碑过滤，
+    // 这样任何一端删过的东西都不会被另一端的旧数据带回来
+    const _tombMD={};((remoteData.memosDeleted||[]).concat(localModules.memosDeleted||[])).forEach(function(k){_tombMD[k]=1});
+    const _tombRD={};((remoteData.reviewsDeleted||[]).concat(localModules.reviewsDeleted||[])).forEach(function(k){_tombRD[k]=1});
+    const _tombOD={};((remoteData.ordersDeleted||[]).concat(localModules.ordersDeleted||[])).forEach(function(k){_tombOD[k]=1});
+    const _tombMDArr=Object.keys(_tombMD),_tombRDArr=Object.keys(_tombRD),_tombODArr=Object.keys(_tombOD);
     for(const key of Object.keys(remoteData)){
       if(key==='plans'){
         modules.plans=_mergePlans(localModules.plans,remoteData.plans||{});
@@ -1109,7 +1135,7 @@ async function pushAllToGitHub(){
         // 关键：没改动时以云端为准，保证任意设备上的删除都能同步到全部设备，旧数据不会再被推回来。
         const remoteMD=remoteData.mustDos||{};
         const localMD=localModules.mustDos||{};
-        const _lts=+(localStorage.getItem('mustDoTs')||0);
+        let _lts=+(localStorage.getItem('mustDoTs')||0);
         const _rts=+(remoteMD.ts||0);
         // 时间戳仲裁：谁最后改谁赢。删除/编辑/新增都会刷新本地时间戳，
         // 所以「删掉的第二天又回来」不会再发生——本地永远比云端旧数据新。
@@ -1162,9 +1188,9 @@ async function pushAllToGitHub(){
       }else if(key==='taskMods'){
         modules.taskMods=_mergeTaskMods(localModules.taskMods,remoteData.taskMods||{});
       }else if(key==='memos'){
-        modules.memos=_unionList(localModules.memos,remoteData.memos||[],LS.get('memosDeleted',[]));
+        modules.memos=_unionList(localModules.memos,remoteData.memos||[],_tombMDArr);
       }else if(key==='reviews'){
-        modules.reviews=_unionList(localModules.reviews,remoteData.reviews||[],LS.get('reviewsDeleted',[]));
+        modules.reviews=_unionList(localModules.reviews,remoteData.reviews||[],_tombRDArr);
       }else if(key==='memosDeleted'||key==='reviewsDeleted'){
         const _r0=remoteData[key]||[],_l0=localModules[key]||[];const _s0={};
         _r0.forEach(function(k){_s0[k]=1});_l0.forEach(function(k){_s0[k]=1});
@@ -1199,6 +1225,13 @@ async function pushAllToGitHub(){
         modules[key]=localModules[key];
       }
     }
+    // 最后一道过滤：有墓碑的订单/备忘/复盘一律不进云端；墓碑字段写成并集
+    if(Array.isArray(modules.orders))modules.orders=modules.orders.filter(function(o){return !_tombOD[dmKey(o)]});
+    if(Array.isArray(modules.memos))modules.memos=_unionList(modules.memos,[],_tombMDArr);
+    if(Array.isArray(modules.reviews))modules.reviews=_unionList(modules.reviews,[],_tombRDArr);
+    modules.ordersDeleted=_tombODArr;
+    modules.memosDeleted=_tombMDArr;
+    modules.reviewsDeleted=_tombRDArr;
   }else{
     Object.assign(modules,localModules);
   }
@@ -1219,7 +1252,13 @@ async function pushAllToGitHub(){
   const body={message:'sync: all data update from workstation',content:encoded,branch:cfg.branch};
   if(sha)body.sha=sha;
   
-  const resp=await fetch(url,{method:'PUT',headers:{...h,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let resp=await fetch(url,{method:'PUT',headers:{...h,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if((resp.status===409||resp.status===422)&&_try<2){
+    // 另一端刚好也推了（sha 过期）：等一下重跑整套「重新读云端→重新合并→再推」，
+    // 不能只换个 sha 硬推，否则会把对方刚存进去的内容盖掉
+    await new Promise(function(r){setTimeout(r,500)});
+    return _doPushAllGitHub(_try+1);
+  }
   if(!resp.ok)throw new Error('Sync failed: '+resp.status);
   // 关键：全量同步后把「合并后的商单」写回本地并同步推 orders.json，
   // 否则 orders.json 会一直停在旧版本，下次打开页面又把状态覆盖回去
@@ -1306,9 +1345,7 @@ function forceRefreshAll(){
   btn.textContent='⏳ 刷新中...';
   btn.disabled=true;
   btn.style.opacity='0.6';
-  // 清除本地标记，允许远程覆盖
-  localStorage.removeItem('ordersLocalChanged');
-  localStorage.removeItem('mustDoLocalChanged');
+  // 不再清除本地改动标记：本机改过但没推上去的内容，刷新时以本机为准，不能被云端旧数据盖掉
   const ts=`${new Date().getMonth()+1}/${new Date().getDate()} ${new Date().getHours().toString().padStart(2,'0')}:${new Date().getMinutes().toString().padStart(2,'0')}`;
   // 刷新商单
   fetch(ORDERS_REMOTE_URL+'?t='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(data=>{
@@ -1485,6 +1522,7 @@ function toggleTask(i){
   planState.ts=Date.now();
   LS.set(key,planState);
   renderTasks();
+  scheduleAutoPush();
   const total=getTotalTasks();
   if(planState.done.length===total)showCelebration();
 }
@@ -1500,6 +1538,7 @@ function updateProgress(total){
 function touchMustDo(){
   localStorage.setItem('mustDoLocalChanged','1');
   localStorage.setItem('mustDoTs',String(Date.now()));
+  scheduleAutoPush();
 }
 function openMustDoModal(){
   openModal('mustdo');
@@ -1531,6 +1570,7 @@ function deleteTask(taskKey){
   const mods=LS.get('taskMods_'+today(),{deleted:[],edited:{}});
   if(!mods.deleted.includes(taskKey))mods.deleted.push(taskKey);
   LS.set('taskMods_'+today(),mods);
+  scheduleAutoPush();
   // 不再重置完成状态，保留已有的done数组
   renderTasks();
 }
@@ -1571,6 +1611,7 @@ function addCustomTask(cat){
     if(!data[cat])data[cat]=[];
     data[cat].push({title:text,time:time});
     LS.set(key,data);
+    scheduleAutoPush();
     // 不再重置完成状态，保留已有的done数组
     renderTasks();
     closeModal();
@@ -1588,6 +1629,7 @@ function saveEditTask(taskKey,newTitle){
   const mods=LS.get('taskMods_'+today(),{deleted:[],edited:{}});
   mods.edited[taskKey]=newTitle.trim();
   LS.set('taskMods_'+today(),mods);
+  scheduleAutoPush();
   // 不再重置完成状态，保留已有的done数组
   renderTasks();
   closeModal();
@@ -2062,6 +2104,7 @@ function addOrder(){
     orders[_editIdx].type = $('newOrderType').value;
     orders[_editIdx].rebate = rebateVal ? parseInt(rebateVal) : null;
     orders[_editIdx].note = $('newOrderNote').value.trim();
+    orders[_editIdx].ts = Date.now();
     _editIdx = -1;
   } else {
     // Add new order
@@ -2078,9 +2121,12 @@ function addOrder(){
     });
   }
   // 如果这条之前在墓碑里（删过又加回来），把墓碑清掉
-  unmarkOrderDeleted(orders[orders.length-1]);
+  const _savedOrd = (_editIdx >= 0 && orders[_editIdx]) ? orders[_editIdx] : orders[orders.length-1];
+  unmarkOrderDeleted(_savedOrd);
+  if(_savedOrd) _savedOrd.ts = Date.now();
   LS.set('orders',orders);
   localStorage.setItem('ordersLocalChanged','1');
+  scheduleAutoPush();
   $('newOrderName').value='';$('newOrderBrand').value='';$('newOrderDate').value='';$('newOrderPrice').value='';$('newOrderRebate').value='';$('newOrderNote').value='';
   // Reset button text
   const saveBtn = $('addOrderForm').querySelector('button');
@@ -2155,9 +2201,11 @@ function renderOrderList(){
 function cycleOrderStatus(i){
   const orders=LS.get('orders',[]);
   orders[i].status=(orders[i].status+1)%7;
+  orders[i].ts=Date.now();
   LS.set('orders',orders);
   localStorage.setItem('ordersLocalChanged','1');
   renderOrderList();
+  scheduleAutoPush();
 }
 function delOrder(i){
   const a=LS.get('orders',[]);
@@ -2167,6 +2215,7 @@ function delOrder(i){
   LS.set('orders',a);
   localStorage.setItem('ordersLocalChanged','1');
   renderOrderList();
+  scheduleAutoPush();
 }
 
 // --- Review ---
@@ -2200,7 +2249,7 @@ function addReview(){
     like:+$('rvLike').value||0,save:+$('rvSave').value||0,
     comment:+$('rvComment').value||0,note:$('rvNote').value.trim()
   });
-  LS.set('reviews',reviews);
+  LS.set('reviews',reviews);scheduleAutoPush();
   $('rvTitle').value='';$('rvDate').value='';$('rvRead').value='';
   $('rvLike').value='';$('rvSave').value='';$('rvComment').value='';$('rvNote').value='';
   renderReviewList();
@@ -2222,7 +2271,7 @@ function renderReviewList(){
     </div>
   `).join('');
 }
-function delReview(i){const a=LS.get('reviews',[]);const _it=a[i];a.splice(i,1);LS.set('reviews',a);if(_it)_addListDel('reviewsDeleted',_it);renderReviewList()}
+function delReview(i){const a=LS.get('reviews',[]);const _it=a[i];a.splice(i,1);LS.set('reviews',a);if(_it)_addListDel('reviewsDeleted',_it);renderReviewList();scheduleAutoPush()}
 
 // --- 数据维护（投流记录：薯条 / 外溢 / 买赞 / 评论） ---
 const DM_TYPES=[{k:'fries',n:'薯条'},{k:'spill',n:'外溢'},{k:'like',n:'买赞'},{k:'comment',n:'评论'}];
@@ -2247,6 +2296,7 @@ function dmSave(key,rec,changed){
   else DM_TYPES.forEach(t=>{if(!rec[t.k].ts)rec[t.k].ts=now});
   all[key]=rec;
   LS.set('dataMaint',all);
+  scheduleAutoPush();
 }
 function dmToggle(key,tk){
   const rec=dmGet(key);
@@ -2938,7 +2988,7 @@ function addMemo(){
   const inp=$('memoInput');const v=inp.value.trim();if(!v)return;
   const memos=LS.get('memos',[]);
   memos.unshift({text:v,time:new Date().toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})});
-  LS.set('memos',memos);inp.value='';renderMemoList();
+  LS.set('memos',memos);inp.value='';renderMemoList();scheduleAutoPush();
 }
 function renderMemoList(){
   const memos=LS.get('memos',[]);
@@ -2949,7 +2999,7 @@ function renderMemoList(){
     </div>
   `).join('');
 }
-function delMemo(i){const a=LS.get('memos',[]);const _it=a[i];a.splice(i,1);LS.set('memos',a);if(_it)_addListDel('memosDeleted',_it);renderMemoList()}
+function delMemo(i){const a=LS.get('memos',[]);const _it=a[i];a.splice(i,1);LS.set('memos',a);if(_it)_addListDel('memosDeleted',_it);renderMemoList();scheduleAutoPush()}
 
 // --- Must Do Modal ---
 function renderMustDoModal(title,body){
@@ -3225,7 +3275,7 @@ function esc(s){const d=document.createElement('div');d.textContent=s;return d.i
 
 <script>
 // ===== 页面版本自检：服务器版本比本机新就自动重载，避免看到旧缓存页面 =====
-const PAGE_VER='12.30';
+const PAGE_VER='12.31';
 (function(){
   try{var _v=document.getElementById('pageVer');if(_v)_v.textContent='v'+PAGE_VER;}catch(e){}
   setTimeout(function(){
